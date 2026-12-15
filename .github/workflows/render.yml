@@ -1,0 +1,63 @@
+name: render-stickman
+on:
+  workflow_dispatch:
+    inputs:
+      story:
+        description: "Folder cerita (mis. smoke atau story)"
+        default: "smoke"
+      mode:
+        description: "stills atau full"
+        default: "stills"
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - name: Ambil kit dari repo publik aslinya
+        run: git clone --depth 1 https://github.com/Nbill27/Stikman-3D.git stikman
+      - name: Pasang library grafis Mesa (render software)
+        run: |
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq libegl1 libegl-mesa0 libgl1-mesa-dri libglx-mesa0
+      - name: Unduh Blender 5.2.5 dari mirror
+        run: |
+          mkdir -p ~/.cache/stickman-studio/blender
+          cd ~/.cache/stickman-studio/blender
+          curl -sL --retry 3 -o blender.tar.xz "https://mirrors.dotsrc.org/blender/release/Blender5.2/blender-5.2.5-linux-x64.tar.xz"
+          tar -xf blender.tar.xz
+      - name: Setup kit (venv, suara, timing, font)
+        working-directory: stikman
+        run: python3 kit/setup.py
+      - name: Siapkan cerita contoh bila mode uji
+        if: inputs.story == 'smoke'
+        working-directory: stikman
+        run: |
+          rm -rf smoke && cp -r examples/shoemaker smoke
+          PY=$(python3 -c "import json;print(json.load(open('kit/env.json'))['python'])")
+          $PY kit/chars.py smoke
+          $PY kit/chars_art2.py smoke
+      - name: Render still uji
+        if: inputs.mode == 'stills'
+        working-directory: stikman
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+        run: |
+          BL=$(python3 -c "import json;print(json.load(open('kit/env.json'))['blender'])")
+          time $BL -b --factory-startup --python kit/render.py -- ${{ inputs.story }} --stills 4.0,52.6 --v3b
+      - name: Render penuh
+        if: inputs.mode == 'full'
+        working-directory: stikman
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+        run: |
+          BL=$(python3 -c "import json;print(json.load(open('kit/env.json'))['blender'])")
+          time $BL -b --factory-startup --python kit/render.py -- ${{ inputs.story }} --v3b
+      - name: Unggah hasil
+        uses: actions/upload-artifact@v4
+        with:
+          name: hasil-render
+          path: |
+            stikman/${{ inputs.story }}/stills/
+            stikman/${{ inputs.story }}/frames/
+            stikman/${{ inputs.story }}/*.mp4
+          if-no-files-found: ignore
