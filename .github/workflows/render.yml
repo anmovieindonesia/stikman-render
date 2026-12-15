@@ -2,20 +2,17 @@ name: render-stickman
 on:
   workflow_dispatch:
     inputs:
-      story:
-        description: "Folder cerita (mis. smoke atau story)"
-        default: "smoke"
       mode:
         description: "stills atau full"
-        default: "stills"
+        default: "full"
 jobs:
-  render:
+  persiapan:
     runs-on: ubuntu-latest
-    timeout-minutes: 350
+    timeout-minutes: 60
     steps:
       - name: Ambil kit dari repo publik aslinya
         run: git clone --depth 1 https://github.com/Nbill27/Stikman-3D.git stikman
-      - name: Pasang library grafis Mesa (render software)
+      - name: Pasang library grafis Mesa
         run: |
           sudo apt-get update -qq
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq libegl1 libegl-mesa0 libgl1-mesa-dri libglx-mesa0
@@ -25,7 +22,7 @@ jobs:
           cd ~/.cache/stickman-studio/blender
           curl -sL --retry 3 -o blender.tar.xz "https://mirrors.dotsrc.org/blender/release/Blender5.2/blender-5.2.5-linux-x64.tar.xz"
           tar -xf blender.tar.xz
-      - name: Setup kit (venv, suara, timing, font)
+      - name: Setup kit
         working-directory: stikman
         run: python3 kit/setup.py
       - name: Ambil tekstur dan model CC0
@@ -35,24 +32,7 @@ jobs:
           PY=$(python3 -c "import json;print(json.load(open('kit/env.json'))['python'])")
           $PY kit/assets.py fetch
           $PY kit/assets.py kenney
-      - name: Siapkan cerita contoh bila mode uji
-        if: inputs.story == 'smoke'
-        working-directory: stikman
-        run: |
-          rm -rf smoke && cp -r examples/shoemaker smoke
-          PY=$(python3 -c "import json;print(json.load(open('kit/env.json'))['python'])")
-          $PY kit/chars.py smoke
-          $PY kit/chars_art2.py smoke
-      - name: Render still uji
-        if: inputs.mode == 'stills'
-        working-directory: stikman
-        env:
-          LIBGL_ALWAYS_SOFTWARE: "1"
-        run: |
-          BL=$(python3 -c "import json;print(json.load(open('kit/env.json'))['blender'])")
-          time $BL -b --factory-startup --python kit/render.py -- ${{ inputs.story }} --stills 4.0,52.6 --v3b
-      - name: Siapkan video contoh full (karakter dan suara)
-        if: inputs.mode == 'full'
+      - name: Siapkan cerita, karakter, dan suara
         working-directory: stikman
         run: |
           rm -rf story && cp -r examples/shoemaker story
@@ -60,36 +40,195 @@ jobs:
           $PY kit/chars.py story
           $PY kit/chars_art2.py story
           $PY kit/voice.py story
-      - name: Render semua frame
-        if: inputs.mode == 'full'
+      - name: Render still uji
+        if: inputs.mode == 'stills'
         working-directory: stikman
         env:
           LIBGL_ALWAYS_SOFTWARE: "1"
         run: |
           BL=$(python3 -c "import json;print(json.load(open('kit/env.json'))['blender'])")
-          time $BL -b --factory-startup --python kit/render.py -- story --v3b
-      - name: Render frame dissolve (handles)
+          time $BL -b --factory-startup --python kit/render.py -- story --stills 4.0,52.6 --v3b
+      - name: Unggah persiapan (suara dan timing)
         if: inputs.mode == 'full'
+        uses: actions/upload-artifact@v4
+        with:
+          name: persiapan
+          path: |
+            stikman/story/voice.wav
+            stikman/story/timing.json
+            stikman/story/captions.json
+      - name: Unggah still uji
+        if: inputs.mode == 'stills'
+        uses: actions/upload-artifact@v4
+        with:
+          name: hasil-render
+          path: stikman/story/stills/
+          if-no-files-found: ignore
+  render:
+    if: inputs.mode == 'full'
+    needs: persiapan
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        bagian:
+          - { nama: b1, rentang: "1-314" }
+          - { nama: b2, rentang: "315-628" }
+          - { nama: b3, rentang: "629-942" }
+          - { nama: b4, rentang: "943-1256" }
+          - { nama: b5, rentang: "1257-1570" }
+          - { nama: b6, rentang: "1571-2200" }
+    steps:
+      - name: Ambil kit dari repo publik aslinya
+        run: git clone --depth 1 https://github.com/Nbill27/Stikman-3D.git stikman
+      - name: Pasang library grafis Mesa
+        run: |
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq libegl1 libegl-mesa0 libgl1-mesa-dri libglx-mesa0
+      - name: Unduh Blender 5.2.5 dari mirror
+        run: |
+          mkdir -p ~/.cache/stickman-studio/blender
+          cd ~/.cache/stickman-studio/blender
+          curl -sL --retry 3 -o blender.tar.xz "https://mirrors.dotsrc.org/blender/release/Blender5.2/blender-5.2.5-linux-x64.tar.xz"
+          tar -xf blender.tar.xz
+      - name: Setup kit
+        working-directory: stikman
+        run: python3 kit/setup.py
+      - name: Ambil tekstur dan model CC0
+        working-directory: stikman
+        continue-on-error: true
+        run: |
+          PY=$(python3 -c "import json;print(json.load(open('kit/env.json'))['python'])")
+          $PY kit/assets.py fetch
+          $PY kit/assets.py kenney
+      - name: Siapkan cerita dan karakter
+        working-directory: stikman
+        run: |
+          rm -rf story && cp -r examples/shoemaker story
+          PY=$(python3 -c "import json;print(json.load(open('kit/env.json'))['python'])")
+          $PY kit/chars.py story
+          $PY kit/chars_art2.py story
+      - name: Ambil suara dan timing dari persiapan
+        uses: actions/download-artifact@v4
+        with:
+          name: persiapan
+          path: stikman/story
+      - name: Render bagian frame ${{ matrix.bagian.rentang }}
+        working-directory: stikman
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+        run: |
+          BL=$(python3 -c "import json;print(json.load(open('kit/env.json'))['blender'])")
+          # Jepit akhir rentang ke frame terakhir cerita (video_end x 30 fps),
+          # supaya bagian terakhir tidak me-render frame ekstra di luar durasi
+          # yang ikut masuk ke video final lewat finish.py.
+          RENTANG=$(python3 -c "
+          import json
+          a, b = '${{ matrix.bagian.rentang }}'.split('-')
+          d = json.load(open('story/timing.json'))
+          terakhir = round(float(d.get('video_end', d['voice_end'] + 0.35)) * 30)
+          print(f'{a}-{min(int(b), terakhir)}')
+          ")
+          echo "Rentang efektif: $RENTANG"
+          time $BL -b --factory-startup --python kit/render.py -- story --frames "$RENTANG" --v3b
+          ls story/frames | wc -l
+      - name: Unggah frame bagian ini
+        uses: actions/upload-artifact@v4
+        with:
+          name: frame-${{ matrix.bagian.nama }}
+          path: |
+            stikman/story/frames/
+            stikman/story/edit.json
+          if-no-files-found: error
+  finishing:
+    if: inputs.mode == 'full'
+    needs: render
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - name: Ambil kit dari repo publik aslinya
+        run: git clone --depth 1 https://github.com/Nbill27/Stikman-3D.git stikman
+      - name: Pasang library grafis Mesa
+        run: |
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq libegl1 libegl-mesa0 libgl1-mesa-dri libglx-mesa0
+      - name: Unduh Blender 5.2.5 dari mirror
+        run: |
+          mkdir -p ~/.cache/stickman-studio/blender
+          cd ~/.cache/stickman-studio/blender
+          curl -sL --retry 3 -o blender.tar.xz "https://mirrors.dotsrc.org/blender/release/Blender5.2/blender-5.2.5-linux-x64.tar.xz"
+          tar -xf blender.tar.xz
+      - name: Setup kit
+        working-directory: stikman
+        run: python3 kit/setup.py
+      - name: Ambil tekstur dan model CC0
+        working-directory: stikman
+        continue-on-error: true
+        run: |
+          PY=$(python3 -c "import json;print(json.load(open('kit/env.json'))['python'])")
+          $PY kit/assets.py fetch
+          $PY kit/assets.py kenney
+      - name: Siapkan cerita dan karakter
+        working-directory: stikman
+        run: |
+          rm -rf story && cp -r examples/shoemaker story
+          PY=$(python3 -c "import json;print(json.load(open('kit/env.json'))['python'])")
+          $PY kit/chars.py story
+          $PY kit/chars_art2.py story
+      - name: Ambil suara dan timing dari persiapan
+        uses: actions/download-artifact@v4
+        with:
+          name: persiapan
+          path: stikman/story
+      - name: Ambil semua frame
+        uses: actions/download-artifact@v4
+        with:
+          pattern: frame-*
+          path: unduhan-frame
+      - name: Gabungkan frame
+        run: |
+          mkdir -p stikman/story/frames
+          for d in unduhan-frame/frame-*; do cp -n "$d"/frames/* stikman/story/frames/ 2>/dev/null || true; done
+          cp unduhan-frame/frame-b1/edit.json stikman/story/edit.json
+          # Buang frame di luar durasi cerita dan pastikan tidak ada yang bolong,
+          # supaya video final tidak kepanjangan atau bergeser diam-diam.
+          python3 -c "
+          import json, os, sys
+          d = json.load(open('stikman/story/timing.json'))
+          terakhir = round(float(d.get('video_end', d['voice_end'] + 0.35)) * 30)
+          ada = set()
+          for f in os.listdir('stikman/story/frames'):
+              n = int(os.path.splitext(f)[0])
+              if n > terakhir:
+                  os.remove(os.path.join('stikman/story/frames', f))
+              else:
+                  ada.add(n)
+          bolong = [n for n in range(1, terakhir + 1) if n not in ada]
+          print(f'frame terkumpul: {len(ada)} dari {terakhir}, bolong: {len(bolong)}')
+          if bolong:
+              print('frame bolong pertama:', bolong[:20]); sys.exit(1)
+          "
+          ls stikman/story/frames | wc -l
+      - name: Render frame dissolve (handles)
         working-directory: stikman
         env:
           LIBGL_ALWAYS_SOFTWARE: "1"
         run: |
           BL=$(python3 -c "import json;print(json.load(open('kit/env.json'))['blender'])")
           time $BL -b --factory-startup --python kit/render.py -- story --handles --v3b
-      - name: Finishing (dissolve, grade, caption, suara, encode)
-        if: inputs.mode == 'full'
+      - name: Finishing dan pemeriksaan
         working-directory: stikman
         run: |
           PY=$(python3 -c "import json;print(json.load(open('kit/env.json'))['python'])")
           time $PY kit/finish.py story
           $PY kit/check.py story || true
-      - name: Unggah hasil
+      - name: Unggah video final
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: hasil-render
           path: |
-            stikman/${{ inputs.story }}/stills/
             stikman/story/final.mp4
             stikman/story/check/
           if-no-files-found: ignore
