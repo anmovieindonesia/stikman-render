@@ -28,6 +28,13 @@ jobs:
       - name: Setup kit (venv, suara, timing, font)
         working-directory: stikman
         run: python3 kit/setup.py
+      - name: Ambil tekstur dan model CC0
+        working-directory: stikman
+        continue-on-error: true
+        run: |
+          PY=$(python3 -c "import json;print(json.load(open('kit/env.json'))['python'])")
+          $PY kit/assets.py fetch
+          $PY kit/assets.py kenney
       - name: Siapkan cerita contoh bila mode uji
         if: inputs.story == 'smoke'
         working-directory: stikman
@@ -44,20 +51,45 @@ jobs:
         run: |
           BL=$(python3 -c "import json;print(json.load(open('kit/env.json'))['blender'])")
           time $BL -b --factory-startup --python kit/render.py -- ${{ inputs.story }} --stills 4.0,52.6 --v3b
-      - name: Render penuh
+      - name: Siapkan video contoh full (karakter dan suara)
+        if: inputs.mode == 'full'
+        working-directory: stikman
+        run: |
+          rm -rf story && cp -r examples/shoemaker story
+          PY=$(python3 -c "import json;print(json.load(open('kit/env.json'))['python'])")
+          $PY kit/chars.py story
+          $PY kit/chars_art2.py story
+          $PY kit/voice.py story
+      - name: Render semua frame
         if: inputs.mode == 'full'
         working-directory: stikman
         env:
           LIBGL_ALWAYS_SOFTWARE: "1"
         run: |
           BL=$(python3 -c "import json;print(json.load(open('kit/env.json'))['blender'])")
-          time $BL -b --factory-startup --python kit/render.py -- ${{ inputs.story }} --v3b
+          time $BL -b --factory-startup --python kit/render.py -- story --v3b
+      - name: Render frame dissolve (handles)
+        if: inputs.mode == 'full'
+        working-directory: stikman
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+        run: |
+          BL=$(python3 -c "import json;print(json.load(open('kit/env.json'))['blender'])")
+          time $BL -b --factory-startup --python kit/render.py -- story --handles --v3b
+      - name: Finishing (dissolve, grade, caption, suara, encode)
+        if: inputs.mode == 'full'
+        working-directory: stikman
+        run: |
+          PY=$(python3 -c "import json;print(json.load(open('kit/env.json'))['python'])")
+          time $PY kit/finish.py story
+          $PY kit/check.py story || true
       - name: Unggah hasil
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: hasil-render
           path: |
             stikman/${{ inputs.story }}/stills/
-            stikman/${{ inputs.story }}/frames/
-            stikman/${{ inputs.story }}/*.mp4
+            stikman/story/final.mp4
+            stikman/story/check/
           if-no-files-found: ignore
